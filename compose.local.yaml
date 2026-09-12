@@ -1,0 +1,14 @@
+# Optional Docker smoke test without Dokploy, bound to loopback only.
+# docker compose -f compose.yaml -f compose.local.yaml up --build
+services:
+  api:
+    environment:
+      NODE_ENV: development
+      EMBEDDED_WORKER: "false"
+      APP_ORIGIN: http://127.0.0.1:8080
+  worker:
+    environment:
+      NODE_ENV: development
+      APP_ORIGIN: http://127.0.0.1:8080
+  web:
+    ports: ["127.0.0.1:8080:80"]

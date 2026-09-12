@@ -1,0 +1,94 @@
+x-backend: &backend
+  image: folio-backend:${APP_VERSION:-local}
+  build:
+    context: .
+    dockerfile: deploy/Dockerfile
+    target: backend
+  restart: unless-stopped
+  environment: &backend-env
+    NODE_ENV: production
+    DATABASE_URL: postgres://folio:${DB_PASSWORD:?DB_PASSWORD setzen}@postgres:5432/folio
+    APP_ORIGIN: ${APP_ORIGIN:?HTTPS-Adresse setzen}
+    SETUP_TOKEN: ${SETUP_TOKEN:?SETUP_TOKEN setzen}
+    STORAGE_PATH: /data
+    HOST: 0.0.0.0
+    PORT: "3100"
+    MAX_JOB_TOKENS: ${MAX_JOB_TOKENS:-1000000}
+
+services:
+  postgres:
+    image: postgres:17-bookworm
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: folio
+      POSTGRES_USER: folio
+      POSTGRES_PASSWORD: ${DB_PASSWORD:?DB_PASSWORD setzen}
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: [CMD-SHELL, "pg_isready -U folio -d folio"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+
+  migrate:
+    <<: *backend
+    restart: "no"
+    command: [node, dist/server/migrate.js]
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+  api:
+    <<: *backend
+    environment:
+      <<: *backend-env
+      ALLOW_DEMO: ${ALLOW_DEMO:-false}
+      LLM_PROFILES: ${LLM_PROFILES:-[]}
+      OPENAI_API_KEY: ${OPENAI_API_KEY:-}
+      ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
+      GEMINI_API_KEY: ${GEMINI_API_KEY:-}
+      LLM_API_KEY: ${LLM_API_KEY:-}
+    volumes:
+      - slide_files:/data
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+    healthcheck:
+      test: [CMD, node, -e, "fetch('http://127.0.0.1:3100/api/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+
+  worker:
+    <<: *backend
+    command: [node, dist/server/worker-main.js]
+    environment:
+      <<: *backend-env
+      ALLOW_DEMO: ${ALLOW_DEMO:-false}
+      LLM_PROFILES: ${LLM_PROFILES:-[]}
+      OPENAI_API_KEY: ${OPENAI_API_KEY:-}
+      ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
+      GEMINI_API_KEY: ${GEMINI_API_KEY:-}
+      LLM_API_KEY: ${LLM_API_KEY:-}
+    volumes:
+      - slide_files:/data
+    depends_on:
+      api:
+        condition: service_healthy
+
+  web:
+    image: folio-web:${APP_VERSION:-local}
+    build:
+      context: .
+      dockerfile: deploy/Dockerfile
+      target: web
+    restart: unless-stopped
+    expose: ["80"]
+    depends_on:
+      api:
+        condition: service_healthy
+
+volumes:
+  postgres_data:
+  slide_files:
